@@ -10,6 +10,8 @@
 #define global_variable static
 #define Pi32 3.14159265359f
 
+#define ArrayCount(Array) (sizeof(Array) / sizeof((Array)[0]))
+
 typedef int8_t int8;
 typedef int16_t int16;
 typedef int32_t int32;
@@ -40,7 +42,49 @@ struct game_sound_output_buffer
 	int16* Samples;
 };
 
+struct game_button_state
+{
+	int HalfTransitionCount;
+	bool32 EndedDown;
+};
 
+struct game_controller_input
+{
+	bool32 IsAnalog;
+
+	real32 StartX;
+	real32 StartY;
+
+	real32 MinX;
+	real32 MinY;
+
+	real32 MaxX;
+	real32 MaxY;
+
+	real32 EndX;
+	real32 EndY;
+
+	// using union so the following share the same memory space
+	// this allows us to access our buttons via index or name
+	union
+	{
+		game_button_state Buttons[6];
+		struct
+		{
+			game_button_state Up;
+			game_button_state Down;
+			game_button_state Left;
+			game_button_state Right;
+			game_button_state LeftShoulder;
+			game_button_state RightShoulder;
+		};
+	};
+};
+
+struct game_input
+{
+	game_controller_input Controllers[4];
+};
 
 
 /*
@@ -53,8 +97,7 @@ struct game_sound_output_buffer
 	Services that the game provides to the platform layer.
 */
 
-internal void GameUpdateAndRender(game_offscreen_Buffer *Buffer, int BlueOffset, int GreenOffset,
-	game_sound_output_buffer *SoundBuffer, int ToneHz);
+internal void GameUpdateAndRender(game_input *Input, game_offscreen_Buffer *Buffer, game_sound_output_buffer *SoundBuffer);
 
 #define HANDMADE_H
 #endif
