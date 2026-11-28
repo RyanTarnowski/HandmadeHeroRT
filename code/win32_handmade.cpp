@@ -450,175 +450,194 @@ WinMain(HINSTANCE Instance,
 			Win32InitDSound(Window, SoundOutput.SamplesPerSecond, SoundOutput.SecondaryBufferSize);
 			Win32ClearSoundBuffer(&SoundOutput);
 			GlobalSecondaryBuffer->Play(0, 0, DSBPLAY_LOOPING);
-		
-
 			GlobalRunning = true;
 
 			// TODO: Pool with BitMap VirtualAlloc
 			int16* Samples = (int16 *)VirtualAlloc(0, SoundOutput.SecondaryBufferSize, MEM_RESERVE|MEM_COMMIT, PAGE_READWRITE);
 
-			game_input Input[2] = {};
-			game_input* NewInput = &Input[0];
-			game_input* OldInput = &Input[1];
+#if HANDMADE_INTERNAL
+			LPVOID BaseAddress = (LPVOID)Terabytes(2);
+#else
+			LPVOID BaseAddress = 0;
+#endif
 
-			uint64 LastCycleCount = __rdtsc();
-			LARGE_INTEGER LastCounter;
-			QueryPerformanceCounter(&LastCounter);
-			while(GlobalRunning)
+			game_memory GameMemory = {};
+			GameMemory.PermanentStorageSize = Megabytes(64);
+			GameMemory.TransientStorageSize = Gigabytes(4);
+			uint64 TotalSize = GameMemory.PermanentStorageSize + GameMemory.TransientStorageSize;
+
+			GameMemory.PermanentStorage = VirtualAlloc(0, TotalSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+			GameMemory.TransientStorage = ((uint8*)GameMemory.PermanentStorage + GameMemory.PermanentStorageSize);
+
+			if (Samples && GameMemory.PermanentStorage && GameMemory.TransientStorage)
 			{
-				MSG Message;
-				while (PeekMessage(&Message, 0, 0, 0, PM_REMOVE))
+				game_input Input[2] = {};
+				game_input* NewInput = &Input[0];
+				game_input* OldInput = &Input[1];
+
+				uint64 LastCycleCount = __rdtsc();
+				LARGE_INTEGER LastCounter;
+				QueryPerformanceCounter(&LastCounter);
+				while (GlobalRunning)
 				{
-					if (Message.message == WM_QUIT)
+					MSG Message;
+					while (PeekMessage(&Message, 0, 0, 0, PM_REMOVE))
 					{
-						GlobalRunning = false;
+						if (Message.message == WM_QUIT)
+						{
+							GlobalRunning = false;
+						}
+
+						TranslateMessage(&Message);
+						DispatchMessageA(&Message);
 					}
 
-					TranslateMessage(&Message);
-					DispatchMessageA(&Message);
-				}
-
-				// TODO: Should we poll this more frequently
-				int MaxControllerCount = XUSER_MAX_COUNT;
-				if (MaxControllerCount > ArrayCount(NewInput->Controllers))
-				{
-					MaxControllerCount = ArrayCount(NewInput->Controllers);
-				}
-
-				for (DWORD ControllerIndex = 0; ControllerIndex < MaxControllerCount; ControllerIndex++)
-				{
-					game_controller_input* OldController = &OldInput->Controllers[ControllerIndex];
-					game_controller_input* NewController = &NewInput->Controllers[ControllerIndex];
-
-					XINPUT_STATE ControllerState;
-					if (XInputGetState(ControllerIndex, &ControllerState) == ERROR_SUCCESS)
+					// TODO: Should we poll this more frequently
+					int MaxControllerCount = XUSER_MAX_COUNT;
+					if (MaxControllerCount > ArrayCount(NewInput->Controllers))
 					{
-						// This controller is plugged in
-						// TODO: See if ControllerState.dwPacketNumber increments too rapidly
-						XINPUT_GAMEPAD* Pad = &ControllerState.Gamepad;
+						MaxControllerCount = ArrayCount(NewInput->Controllers);
+					}
 
-						bool32 Up = (Pad->wButtons & XINPUT_GAMEPAD_DPAD_UP);
-						bool32 Down = (Pad->wButtons & XINPUT_GAMEPAD_DPAD_DOWN);
-						bool32 Left = (Pad->wButtons & XINPUT_GAMEPAD_DPAD_LEFT);
-						bool32 Right = (Pad->wButtons & XINPUT_GAMEPAD_DPAD_RIGHT);
+					for (DWORD ControllerIndex = 0; ControllerIndex < MaxControllerCount; ControllerIndex++)
+					{
+						game_controller_input* OldController = &OldInput->Controllers[ControllerIndex];
+						game_controller_input* NewController = &NewInput->Controllers[ControllerIndex];
 
-						NewController->IsAnalog = true;
-						NewController->StartX = OldController->EndX;
-						NewController->StartY = OldController->EndY;
-
-						// TODO: deadzone processing & Min/Max macros
-						real32 X;
-						if (Pad->sThumbLX < 0)
+						XINPUT_STATE ControllerState;
+						if (XInputGetState(ControllerIndex, &ControllerState) == ERROR_SUCCESS)
 						{
-							X = (real32)Pad->sThumbLX / 32768.0f;
+							// This controller is plugged in
+							// TODO: See if ControllerState.dwPacketNumber increments too rapidly
+							XINPUT_GAMEPAD* Pad = &ControllerState.Gamepad;
+
+							bool32 Up = (Pad->wButtons & XINPUT_GAMEPAD_DPAD_UP);
+							bool32 Down = (Pad->wButtons & XINPUT_GAMEPAD_DPAD_DOWN);
+							bool32 Left = (Pad->wButtons & XINPUT_GAMEPAD_DPAD_LEFT);
+							bool32 Right = (Pad->wButtons & XINPUT_GAMEPAD_DPAD_RIGHT);
+
+							NewController->IsAnalog = true;
+							NewController->StartX = OldController->EndX;
+							NewController->StartY = OldController->EndY;
+
+							// TODO: deadzone processing & Min/Max macros
+							real32 X;
+							if (Pad->sThumbLX < 0)
+							{
+								X = (real32)Pad->sThumbLX / 32768.0f;
+							}
+							else
+							{
+								X = (real32)Pad->sThumbLX / 32767.0f;
+							}
+
+							NewController->MinX = NewController->MaxX = NewController->EndX = X;
+
+							real32 Y;
+							if (Pad->sThumbLY < 0)
+							{
+								Y = (real32)Pad->sThumbLY / 32768.0f;
+							}
+							else
+							{
+								Y = (real32)Pad->sThumbLY / 32767.0f;
+							}
+
+							NewController->MinY = NewController->MaxY = NewController->EndY = Y;
+
+							Win32ProcessXInputDigitalButton(Pad->wButtons, &OldController->Down, XINPUT_GAMEPAD_A, &NewController->Down);
+							Win32ProcessXInputDigitalButton(Pad->wButtons, &OldController->Right, XINPUT_GAMEPAD_B, &NewController->Right);
+							Win32ProcessXInputDigitalButton(Pad->wButtons, &OldController->Left, XINPUT_GAMEPAD_X, &NewController->Left);
+							Win32ProcessXInputDigitalButton(Pad->wButtons, &OldController->Up, XINPUT_GAMEPAD_Y, &NewController->Up);
+							Win32ProcessXInputDigitalButton(Pad->wButtons, &OldController->LeftShoulder, XINPUT_GAMEPAD_LEFT_SHOULDER, &NewController->LeftShoulder);
+							Win32ProcessXInputDigitalButton(Pad->wButtons, &OldController->RightShoulder, XINPUT_GAMEPAD_RIGHT_SHOULDER, &NewController->RightShoulder);
+
+							//bool32 Start = (Pad->wButtons & XINPUT_GAMEPAD_START);
+							//bool32 Back = (Pad->wButtons & XINPUT_GAMEPAD_BACK);
 						}
 						else
 						{
-							X = (real32)Pad->sThumbLX / 32767.0f;
+							// The controller is not available
 						}
+					}
 
-						NewController->MinX = NewController->MaxX = NewController->EndX = X;
 
-						real32 Y;
-						if (Pad->sThumbLY < 0)
+					// DirectSound output test
+					DWORD ByteToLock;
+					DWORD TargetCursor;
+					DWORD BytesToWrite;
+					DWORD PlayCursor;
+					DWORD WriteCursor;
+					bool32 SoundIsValid = false;
+					if (SUCCEEDED(GlobalSecondaryBuffer->GetCurrentPosition(&PlayCursor, &WriteCursor)))
+					{
+						ByteToLock = (SoundOutput.RunningSampleIndex * SoundOutput.BytesPerSample) % SoundOutput.SecondaryBufferSize;
+						TargetCursor = (PlayCursor + (SoundOutput.LatencySampleCount * SoundOutput.BytesPerSample)) % SoundOutput.SecondaryBufferSize;
+
+						if (ByteToLock > TargetCursor)
 						{
-							Y = (real32)Pad->sThumbLY / 32768.0f;
+							BytesToWrite = SoundOutput.SecondaryBufferSize - ByteToLock;
+							BytesToWrite += TargetCursor;
 						}
 						else
 						{
-							Y = (real32)Pad->sThumbLY / 32767.0f;
+							BytesToWrite = TargetCursor - ByteToLock;
 						}
 
-						NewController->MinY = NewController->MaxY = NewController->EndY = Y;
-
-						Win32ProcessXInputDigitalButton(Pad->wButtons, &OldController->Down, XINPUT_GAMEPAD_A, &NewController->Down);
-						Win32ProcessXInputDigitalButton(Pad->wButtons, &OldController->Right, XINPUT_GAMEPAD_B, &NewController->Right);
-						Win32ProcessXInputDigitalButton(Pad->wButtons, &OldController->Left, XINPUT_GAMEPAD_X, &NewController->Left);
-						Win32ProcessXInputDigitalButton(Pad->wButtons, &OldController->Up, XINPUT_GAMEPAD_Y, &NewController->Up);
-						Win32ProcessXInputDigitalButton(Pad->wButtons, &OldController->LeftShoulder, XINPUT_GAMEPAD_LEFT_SHOULDER, &NewController->LeftShoulder);
-						Win32ProcessXInputDigitalButton(Pad->wButtons, &OldController->RightShoulder, XINPUT_GAMEPAD_RIGHT_SHOULDER, &NewController->RightShoulder);
-
-						//bool32 Start = (Pad->wButtons & XINPUT_GAMEPAD_START);
-						//bool32 Back = (Pad->wButtons & XINPUT_GAMEPAD_BACK);
+						SoundIsValid = true;
 					}
 					else
 					{
-						// The controller is not available
+						// TODO: Logging
 					}
-				}
 
+					game_sound_output_buffer SoundBuffer = {};
+					SoundBuffer.SamplesPerSecond = SoundOutput.SamplesPerSecond;
+					SoundBuffer.SampleCount = BytesToWrite / SoundOutput.BytesPerSample;
+					SoundBuffer.Samples = Samples;
 
-				// DirectSound output test
-				DWORD ByteToLock;
-				DWORD TargetCursor;
-				DWORD BytesToWrite;
-				DWORD PlayCursor;
-				DWORD WriteCursor;
-				bool32 SoundIsValid = false;
-				if (SUCCEEDED(GlobalSecondaryBuffer->GetCurrentPosition(&PlayCursor, &WriteCursor)))
-				{
-					ByteToLock = (SoundOutput.RunningSampleIndex * SoundOutput.BytesPerSample) % SoundOutput.SecondaryBufferSize;
-					TargetCursor = (PlayCursor + (SoundOutput.LatencySampleCount * SoundOutput.BytesPerSample)) % SoundOutput.SecondaryBufferSize;
+					game_offscreen_Buffer Buffer = {};
+					Buffer.Memory = GlobalBackBuffer.Memory;
+					Buffer.Width = GlobalBackBuffer.Width;
+					Buffer.Height = GlobalBackBuffer.Height;
+					Buffer.Pitch = GlobalBackBuffer.Pitch;
+					GameUpdateAndRender(&GameMemory, NewInput, &Buffer, &SoundBuffer);
 
-					if (ByteToLock > TargetCursor)
+					if (SoundIsValid)
 					{
-						BytesToWrite = SoundOutput.SecondaryBufferSize - ByteToLock;
-						BytesToWrite += TargetCursor;
-					}
-					else
-					{
-						BytesToWrite = TargetCursor - ByteToLock;
+						Win32FillSoundBuffer(&SoundOutput, ByteToLock, BytesToWrite, &SoundBuffer);
 					}
 
-					SoundIsValid = true;
+					win32_window_dimension Dimension = Win32GetWindowDimension(Window);
+					Win32DisplayBufferInWindow(&GlobalBackBuffer, DeviceContext, Dimension.Width, Dimension.Height);
+
+					// Performance Counters
+					uint64 EndCycleCount = __rdtsc();
+					LARGE_INTEGER EndCounter;
+					QueryPerformanceCounter(&EndCounter);
+
+					uint64 CyclesElapsed = EndCycleCount - LastCycleCount;
+					int64 CounterElapsed = EndCounter.QuadPart - LastCounter.QuadPart;
+					real64 MSPF = (1000.0f * (real64)CounterElapsed) / (real64)PerfCountFrequency;
+					real64 FPS = (real64)PerfCountFrequency / (real64)CounterElapsed;
+					real64 MCPF = ((real64)CyclesElapsed / (1000.0f * 1000.0f));
+
+					char CounterBuffer[256];
+					sprintf(CounterBuffer, "%.02fms/f, %.02ff/s, %.02fmc/f\n", MSPF, FPS, MCPF);
+					OutputDebugStringA(CounterBuffer);
+
+					LastCounter = EndCounter;
+					LastCycleCount = EndCycleCount;
+
+
+					game_input* Temp = NewInput;
+					NewInput = OldInput;
+					OldInput = Temp;
 				}
-				else
-				{
-					// TODO: Logging
-				}
-
-				game_sound_output_buffer SoundBuffer = {};
-				SoundBuffer.SamplesPerSecond = SoundOutput.SamplesPerSecond;
-				SoundBuffer.SampleCount = BytesToWrite / SoundOutput.BytesPerSample;
-				SoundBuffer.Samples = Samples;
-
-				game_offscreen_Buffer Buffer = {};
-				Buffer.Memory = GlobalBackBuffer.Memory;
-				Buffer.Width = GlobalBackBuffer.Width;
-				Buffer.Height = GlobalBackBuffer.Height;
-				Buffer.Pitch = GlobalBackBuffer.Pitch;
-				GameUpdateAndRender(NewInput, &Buffer, &SoundBuffer);
-
-				if (SoundIsValid)
-				{
-					Win32FillSoundBuffer(&SoundOutput, ByteToLock, BytesToWrite, &SoundBuffer);
-				}
-
-				win32_window_dimension Dimension = Win32GetWindowDimension(Window);
-				Win32DisplayBufferInWindow(&GlobalBackBuffer, DeviceContext, Dimension.Width, Dimension.Height);
-
-				// Performance Counters
-				uint64 EndCycleCount = __rdtsc();
-				LARGE_INTEGER EndCounter;
-				QueryPerformanceCounter(&EndCounter);
-	
-				uint64 CyclesElapsed = EndCycleCount - LastCycleCount;
-				int64 CounterElapsed = EndCounter.QuadPart - LastCounter.QuadPart;
-				real64 MSPF = (1000.0f * (real64)CounterElapsed) / (real64)PerfCountFrequency;
-				real64 FPS = (real64)PerfCountFrequency / (real64)CounterElapsed;
-				real64 MCPF = ((real64)CyclesElapsed / (1000.0f * 1000.0f));
-
-				char CounterBuffer[256];
-				sprintf(CounterBuffer, "%.02fms/f, %.02ff/s, %.02fmc/f\n", MSPF, FPS, MCPF);
-				OutputDebugStringA(CounterBuffer);
-
-				LastCounter = EndCounter;
-				LastCycleCount = EndCycleCount;
-
-
-				game_input* Temp = NewInput;
-				NewInput = OldInput;
-				OldInput = Temp;
+			}
+			else
+			{
+				// TODO: Logging
 			}
 		}
 		else
