@@ -22,7 +22,6 @@
 #define Assert(Expression)
 #endif
 
-
 typedef int8_t int8;
 typedef int16_t int16;
 typedef int32_t int32;
@@ -36,6 +35,13 @@ typedef uint64_t uint64;
 
 typedef float real32;
 typedef double real64;
+
+inline uint32 SafeTruncateUInt64(uint64 Value)
+{
+	Assert(Value <= 0xFFFFFFFF);
+	uint32 Result = (uint32)Value;
+	return(Result);
+};
 
 struct game_offscreen_Buffer
 {
@@ -116,6 +122,21 @@ struct game_memory
 /*
 	Services that the platform layer provides to the game.
 */
+#if HANDMADE_INTERNAL
+// IMPORTANT: These are NOT for doing anything in the shipping game
+// They are blocking and the write doesn't protect against lost data!
+struct debug_read_file_result
+{
+	uint32 ContentsSize;
+	void* Contents;
+};
+internal debug_read_file_result DEBUGPlatformReadEntireFile(char *FileName);
+internal void DEBUGPlatformFreeFileMemory(void* Memory);
+internal bool32 DEBUGPlatformWriteEntireFile(char* FileName, uint32 MemorySize, void* Memory);
+#endif
+
+
+
 
 
 

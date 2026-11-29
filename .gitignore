@@ -10,6 +10,7 @@ x64/
 x86/
 [Bb]in/
 [Oo]bj/
+[Dd]ata/
 
 # User-specific files
 *.rsuser
